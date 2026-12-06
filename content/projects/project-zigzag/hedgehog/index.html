@@ -327,6 +327,7 @@ window.TOOL_SOUNDS = {
     for (const m of G.magnets) { const f = magnetPull(b, m, mass); fx += f.x; fy += f.y; }
     return { x: fx, y: fy };
   };
+  G.magnetNear = (b) => G.magnets.some(m => m.body !== b && dist(m.body.position, b.position) < MAG_RANGE);   // a magnet close enough to pull (or be pulled by) b
   G.sfx = (k) => SFX[k] && SFX[k]();
   G.weight = (b) => G.massOf(b) * GS;
   const isAnchor = (b) => b.isStatic && !(b.plugin.item && b.plugin.item.ghost);
@@ -1645,6 +1646,7 @@ window.SCENES = window.SCENES || {};
           if (y.plugin.link) tag(it, 'rope');
           else if (o && o.kind === 'magnet') tag(it, 'magnet');
           else if (o && o.kind === 'drawn') tag(it, o.strokes.every(st => st.mat === 'metal') ? 'metal' : 'wood');
+          toolsOn(G, it, y);                                   // and whatever pushed or pulled the thing it met
         }
       }
     },
@@ -1677,7 +1679,7 @@ window.SCENES = window.SCENES || {};
           a.over = over;
           if (a.still >= 40) {
             // the book's page for this apple: four pictures of its way, and the tools that helped it
-            this.memories.push({ p: pickWay(G, a).map(s => s.c.toDataURL('image/jpeg', 0.75)), t: (a.tags || []).filter(k => TOOLS.includes(k)) });
+            this.memories.push({ p: pickWay(G, a).map(s => s.c.toDataURL('image/jpeg', 0.75)), t: TOOLS.filter(k => (a.used || []).includes(k) || (a.tags || []).includes(k)) });
             a.trail = a.keys = a.first = a.arrive = null; G.letGo(a.body);
             a.dead = true; a.eaten = true; Matter.Composite.remove(G.engine.world, a.body);
             this.eat = { t: 0, from: { x: p.x, y: p.y } };
@@ -1783,13 +1785,15 @@ window.SCENES = window.SCENES || {};
         const p = a.body.position, w = G.windAt(p), wa = this.water;
         if (Math.hypot(w.x, w.y) > 1) tag(a, 'wind');
         if (G.ropeHolds(a.body).length) tag(a, 'rope');
+        for (const b of groupOf(G, a.body)) toolsOn(G, a, b);   // the book's icons: every tool acting on the apple or on what carries it
         if (p.x > wa.x && p.x < wa.x + wa.w && p.y > wa.y) tag(a, 'water');
       }
       for (const a of this.apples) {
         if (a.dead) continue;
         if (!a.onTree) continue;
         const w = G.windAt(a.body.position), ws = Math.hypot(w.x, w.y);
-        if ((ws > 1.2 && r() < 0.0015 * ws) || G.ropeHolds(a.body).length) this.dropApple(a);
+        if (ws > 1.2 && r() < 0.0015 * ws) { use(a, 'wind'); this.dropApple(a); }
+        else if (G.ropeHolds(a.body).length) { use(a, 'rope'); this.dropApple(a); }
       }
       // floating leaves and petals go up with the water
       for (const l of G.lights) if (l.state === 'water' && l.x > POND.x && l.x < POND.x + POND.w) l.y = this.water.y;
@@ -2003,6 +2007,28 @@ window.SCENES = window.SCENES || {};
   // what happened to an apple on its way, in the order it happened
   // the tools that touched an apple on its way (in the order it met them), shown in the book under its pictures
   const TOOLS = ['wind', 'rope', 'wood', 'metal', 'magnet'];
+  // every tool that acted on an apple on its way, directly or through what carried it (the book's icons).
+  // Separate from tag(), which only decides the pictures.
+  function use(a, k) { a.used = a.used || []; if (!a.used.includes(k)) a.used.push(k); }
+  // the tools acting on one body b: what b is, a rope tied to it, wind on it, a magnet pulling it
+  function toolsOn(G, a, b) {
+    const o = b.plugin.item;
+    if (b.plugin.link) use(a, 'rope');
+    if (o && o.kind === 'magnet') { use(a, 'magnet'); if (G.drawn.some(d => d.iron && G.magnetNear(d.body) && Matter.Vector.magnitude(Matter.Vector.sub(d.body.position, b.position)) < 420)) use(a, 'metal'); }
+    if (o && o.kind === 'drawn') o.strokes.forEach(st => use(a, st.mat));
+    if (b.isStatic) return;
+    if (G.ropeHolds(b).length) use(a, 'rope');
+    const w = G.windAt(b.position); if (Math.hypot(w.x, w.y) > 1) use(a, 'wind');
+    if (o && o.iron && G.magnetNear(b)) use(a, 'magnet');
+  }
+  // the apple and everything touching it, and touching that, ... (through moving bodies only: the ground would join everything)
+  function groupOf(G, body) {
+    const nb = new Map(), add = (x, y) => { if (!nb.has(x)) nb.set(x, []); nb.get(x).push(y); };
+    for (const p of G.engine.pairs.list) if (p.isActive && !p.isSensor) { add(p.bodyA.parent, p.bodyB.parent); add(p.bodyB.parent, p.bodyA.parent); }
+    const seen = new Set([body]), todo = [body];
+    while (todo.length) for (const c of nb.get(todo.pop()) || []) if (!seen.has(c)) { seen.add(c); if (!c.isStatic && !c.plugin.link) todo.push(c); }
+    return seen;
+  }
   function tag(a, k) {
     a.tags = a.tags || []; if (a.tags.includes(k)) return;
     a.tags.push(k);
