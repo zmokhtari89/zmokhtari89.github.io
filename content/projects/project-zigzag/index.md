@@ -13,10 +13,10 @@ How do we learn to solve problems as children? This question strikes me more and
 
 The games I design here try the opposite: small physics playgrounds where nothing moves without a cause. A child pokes at the world and finds out which rules hold in it. Nobody announces a task. Sooner or later, by accident, by curiosity or by following the firefly's hints, a child notices that something wants doing, and decides to help. The firefly only lights things up and never says what to do, which keeps the game closer to guided play than to instruction<sup>[[4]](https://doi.org/10.1111/cdev.13730)</sup>. And there is no single right answer: blow the apple off the tree with wind, sail it across the pond in a drawn boat, launch it with a seesaw, pull it with a magnet, or find a way I never thought of. The way to the goal is rarely straight: it zigzags through tries, misses and second ideas, and each child's zigzag is their own. Physics is the only rulebook, so every idea that works is a real solution, and inventing your own solution before being shown one leads to deeper learning<sup>[[5]](https://doi.org/10.3102/00346543211019105)</sup>.
 
-The first scene is *An Apple for the Hedgehog*; more scenes, with different rules, will follow. The games run in any browser, written in plain JavaScript on HTML5 Canvas with the open-source 2D physics engine [Matter.js](https://brm.io/matter-js/); gravity, wind, buoyancy and magnetism are rewritten as explicit forces.
+There are two scenes so far. In *An Apple for the Hedgehog*, children use forces and materials to bring apples across a pond. In *The Mouse's Key*, they explore air: what happens to a balloon, to marshmallows and to music when the air around them is taken away. More scenes, with different rules, will follow. The games run in any browser, written in plain JavaScript on HTML5 Canvas with the open-source 2D physics engine [Matter.js](https://brm.io/matter-js/); gravity, wind, buoyancy, magnetism and air pressure are rewritten as explicit forces.
 
 <div class="columns is-centered mt-5 mb-5">
-  <div class="column is-8">
+  <div class="column is-5">
     <a href="hedgehog/" class="card-link">
       <div class="card">
         <div class="card-image">
@@ -26,6 +26,20 @@ The first scene is *An Apple for the Hedgehog*; more scenes, with different rule
         </div>
         <div class="card-content">
           <p class="title is-5">▶ An Apple for the Hedgehog</p>
+        </div>
+      </div>
+    </a>
+  </div>
+  <div class="column is-5">
+    <a href="mouse/" class="card-link">
+      <div class="card">
+        <div class="card-image">
+          <figure class="image is-4by3">
+            <img src="thumb-mouse.jpg" alt="The Mouse's Key" />
+          </figure>
+        </div>
+        <div class="card-content">
+          <p class="title is-5">▶ The Mouse's Key</p>
         </div>
       </div>
     </a>
