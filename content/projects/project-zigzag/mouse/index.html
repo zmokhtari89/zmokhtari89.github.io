@@ -2795,7 +2795,6 @@ window.SCENES = window.SCENES || {};
         ctx.save(); ctx.translate(sx, STONE.y); ctx.rotate((1 - k) * -2.2);
         D.ellipse(0, 0, STONE.rx, STONE.ry, { fill: '#a3a39b', stroke: '#5a5a52', width: 3, seed: 600 });
         D.circle(HOLE.x - STONE.x, HOLE.y - STONE.y, 4.5, { fill: '#2a1d14', stroke: '#5a5a52', width: 1.5, seed: 601, grain: false });
-        if (k === 1 && this.mouse.mode === 'burrow' && (G.frame % 200) > 20) [-1.5, 1.5].forEach(dx => { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(HOLE.x - STONE.x + dx, HOLE.y - STONE.y, 1.1, 0, 7); ctx.fill(); });
         ctx.restore();
       }
       // the mouse's tree, with its door and a round window
