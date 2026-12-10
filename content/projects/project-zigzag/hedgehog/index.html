@@ -7,21 +7,19 @@
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #f3ead6; touch-action: none; user-select: none; -webkit-user-select: none; }
   canvas { display: block; position: fixed; inset: 0; touch-action: none; }
-  #tools { position: fixed; left: 14px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 12px; z-index: 2; }
+  /* the tools: one row along the top (over the sky), sized so all of them fit, also on a phone held sideways */
+  :root { --s: min(68px, 13vh, calc((100vw - 120px) / 8)); --g: min(12px, 1.6vw); }
+  #tools { position: fixed; top: 10px; left: 10px; right: calc(var(--s) + 30px); display: flex; flex-direction: row; justify-content: center; gap: var(--g); z-index: 2; }
   .tool, #endBtn {
-    width: 68px; height: 68px; padding: 0; cursor: pointer;
+    width: var(--s); height: var(--s); flex: none; padding: 0; cursor: pointer;
     border: 3px solid #3b2f2a; border-radius: 52% 48% 55% 45% / 47% 55% 45% 53%;
     background: #fffaf0; box-shadow: 2px 3px 0 rgba(59,47,42,.35);
-    font-size: 32px; display: grid; place-items: center; transition: transform .15s, background .15s;
+    font-size: calc(var(--s) * 0.47); display: grid; place-items: center; transition: transform .15s, background .15s;
   }
-  .tool svg { width: 46px; height: 46px; }
+  .tool svg { width: 68%; height: 68%; }
   .tool.active { background: #ffe27a; transform: scale(1.12) rotate(-4deg); }
-  #endBtn { position: fixed; right: 18px; top: 18px; z-index: 2; }   /* top right: away from where children play */
-  @media (max-height: 560px) {
-    .tool, #endBtn { width: 50px; height: 50px; font-size: 24px; }
-    .tool svg { width: 34px; height: 34px; }
-    #tools { gap: 7px; left: 8px; }
-  }
+  #endBtn { position: fixed; right: 14px; top: 10px; z-index: 2; }   /* top right, apart from the tools: away from where children play */
+  @media (max-height: 560px) { .tool, #endBtn { border-width: 2.5px; } }
 </style>
 </head>
 <body>
@@ -99,6 +97,12 @@ window.TOOL_SOUNDS = {
   // the vacuum cleaner (the 'pump' tool): while it runs, each moment it takes out a share of the air that is left
   // (like any pump, it never gets all of it). keep: what is left after `stroke` frames of running
   const PUMP = { stroke: 34, keep: 0.78, reach: 80, hose: 320, press: 0.0005 };
+  // a running vacuum cleaner whose hose is free sucks air in at the hose's open end: the air flows towards it from
+  // all round, fast close to it and slower further away (speed U at the opening, half of that R0 away, none
+  // beyond R). The flow drags everything as the wind does, and pulls on things with a force that grows with their
+  // size: light things fly to it, heavy things hardly move (same pull, more mass) or not at all (their friction
+  // with the ground holds them). Leaves that reach the opening are sucked in; bigger things stay stuck at it.
+  const SUCK = { U: 7, R0: 40, R: 200, K: 8e-6, eat: 14 };
 
   // ---------- utils ----------
   function rng(seed) {
@@ -305,7 +309,7 @@ window.TOOL_SOUNDS = {
     time: 0, frame: 0, engine: null, scene: null,
     gravity: { x: 0, y: 1 },
     dyn: [], waters: [], oddities: [],
-    ropes: [], sticks: [], magnets: [], winds: [], drawn: [], pumps: [], domes: [], goalDone: false,
+    ropes: [], sticks: [], magnets: [], winds: [], drawn: [], pumps: [], domes: [], suction: [], goalDone: false,
     tool: null, lastInput: 0, ended: false, endT: 0, results: null, revealed: false, sparks: [],
   };
 
@@ -335,12 +339,13 @@ window.TOOL_SOUNDS = {
   G.massOf = (b) => (b.plugin.item && b.plugin.item.mass0) || b.mass;
 
   // ---------- force fields ----------
-  G.windAt = (p) => {
+  G.windAt = (p, noSuck) => {
     // air moves only in the air: below the water surface there is no wind
     for (const wa of G.waters) if (p.x > wa.x && p.x < wa.x + wa.w && p.y > wa.y + 2 && p.y < wa.y + wa.h) return { x: 0, y: 0 };
     // and none inside a closed glass shape: the wind outside can't get in
     if (G.domes.length && domeAt(p)) return { x: 0, y: 0 };
     let wx = 0, wy = 0;
+    if (!noSuck) for (const q of G.suction) { const f = suckFlow(q, p); wx += f.x; wy += f.y; }   // the air flowing into a vacuum cleaner
     for (const w of G.winds) {
       const env = gustEnv(w); if (env <= 0) continue;
       let best = WIND_R, dir = null;
@@ -352,6 +357,13 @@ window.TOOL_SOUNDS = {
     }
     return { x: wx, y: wy };
   };
+  // the air flowing into a vacuum cleaner's open hose at q: towards it, fast only close to it
+  function suckFlow(q, p) {
+    const dx = q.x - p.x, dy = q.y - p.y, r = Math.hypot(dx, dy);
+    if (r > SUCK.R || r < 2) return { x: 0, y: 0 };
+    const u = SUCK.U * q.on * SUCK.R0 / (r + SUCK.R0) * (1 - r / SUCK.R);
+    return { x: dx / r * u, y: dy / r * u };
+  }
   function gustEnv(w) {
     const t = w.age, hold = w.hold || GUST.hold;           // (a scene's own wind can blow longer)
     if (t < GUST.rise) return t / GUST.rise;
@@ -426,9 +438,9 @@ window.TOOL_SOUNDS = {
       let frac = submerged(b);
       if (frac > 0 && !compound && insideDrawn(b.position)) frac = 0;
       // wind catches the top of a thing — only the part that sticks out of the water
-      const w = G.windAt(it.windOffset ? add(b.position, it.windOffset) : { x: b.position.x, y: Math.min(b.position.y, b.bounds.min.y + 6) });
+      const w = G.windAt(it.windOffset ? add(b.position, it.windOffset) : { x: b.position.x, y: Math.min(b.position.y, b.bounds.min.y + 6) }, it.noSuck);
       const isWindy = (v) => Math.abs(v.x) + Math.abs(v.y) > 0.05;
-      const windy = G.winds.length > 0 && (compound ? b.parts.some((pt, i) => i > 0 && isWindy(G.windAt(topOf(pt)))) : isWindy(w) && frac < 0.5);
+      const windy = (G.winds.length > 0 || (G.suction.length > 0 && !it.noSuck)) && (compound ? b.parts.some((pt, i) => i > 0 && isWindy(G.windAt(topOf(pt), it.noSuck))) : isWindy(w) && frac < 0.5);
       // Resting things go to sleep, so nothing creeps or trembles without a reason
       // (the physics library would otherwise let things slowly slide on a slope).
       // A real force — wind, a magnet, a bump — wakes them up.
@@ -451,7 +463,7 @@ window.TOOL_SOUNDS = {
           for (let i = 1; i < b.parts.length; i++) {
             const pt = b.parts[i], dry = 1 - submerged(pt);     // only what sticks out of the water catches the wind
             if (dry <= 0) continue;
-            const pw = G.windAt(topOf(pt)); if (!isWindy(pw)) continue;
+            const pw = G.windAt(topOf(pt), it.noSuck); if (!isWindy(pw)) continue;
             const c = WIND_K * 0.6 * (pt.plugin.catch || 1) * Math.sqrt(pt.area) * dry;
             Body.applyForce(b, pt.position, { x: c * (pw.x - b.velocity.x), y: c * (pw.y - b.velocity.y) });
           }
@@ -459,6 +471,16 @@ window.TOOL_SOUNDS = {
           const A = (Math.sqrt(b.area) + (it.windArea || 0)) * (1 - frac);
           b.force.x += WIND_K * A * (w.x - b.velocity.x); b.force.y += WIND_K * A * (w.y - b.velocity.y);
         }
+      }
+      // a vacuum cleaner's pull (each piece of a drawing feels the flow where it is: a big glass shape is pulled only
+      // at its near edge). Things that handle the air themselves (the balloon), or are too heavy to care, are left out
+      if (G.suction.length && !it.noSuck && !it.ownAir) for (let i = b.parts.length > 1 ? 1 : 0; i < b.parts.length; i++) {
+        const pt = b.parts[i], dry = 1 - submerged(pt); if (dry <= 0) continue;
+        let fx = 0, fy = 0;
+        for (const q of G.suction) { const f = suckFlow(q, pt.position); fx += f.x; fy += f.y; }
+        if (!fx && !fy) continue;
+        const c = SUCK.K * Math.sqrt(b.area) * (pt === b ? 1 : pt.area / b.area) * dry;   // (a drawing's pull is shared among its pieces)
+        Body.applyForce(b, pt.position, { x: c * fx, y: c * fy });
       }
       // buoyancy + water drag
       if (frac > 0) {
@@ -1065,6 +1087,11 @@ window.TOOL_SOUNDS = {
   // or gets pulled too far away, the hose comes off and lies on the ground until a glass comes near again.
   // Holding a finger on the vacuum cleaner (any part of it) runs it.
   const nozzleOf = (pm) => ({ x: pm.x, y: pm.y - 20 });
+  // where the hose holds on to its glass: on the side facing the vacuum, a good way up (so you can see it is on)
+  const hoseEnd = (pm) => { const B = pm.d.body.bounds; return nearestOn(pm.d, { x: pm.x, y: B.min.y + (B.max.y - B.min.y) * 0.15 }); };
+  // the open end of a free hose, lying on the ground beside the vacuum cleaner (where it sucks)
+  const sideOf = (pm) => pm.end ? (pm.end.x < pm.x ? -1 : 1) : (pm.x > W - 90 ? -1 : 1);
+  const hoseTip = (pm) => ({ x: pm.x + sideOf(pm) * 44, y: pm.y - 4 });
   const pumpAt = (p) => G.pumps.find(q => Math.abs(p.x - q.x) < 30 && p.y > q.y - 125 && p.y < q.y + 6);
   const pumpWet = (pm) => { const q = { x: pm.x, y: pm.y - 30 }; return !!(underWater(q) || (G.scene.underWater && G.scene.underWater(q))); };
   function attachPump(pm) {
@@ -1079,29 +1106,33 @@ window.TOOL_SOUNDS = {
   }
   function makePump(p) {
     const x = Math.max(30, Math.min(W - 30, p.x));
-    let y = Math.min(p.y, H - 10);
+    const y0 = Math.min(p.y, H - 10); let y = y0;
     while (y < H && !solidAt(x, y + 1)) {                        // it stands on whatever is below; put on the lake, it sinks
       const wa = waterAt(x, y) || waterAt(x, y + 2); if (wa) { y = wa.y + 12; break; }
       if (G.scene.underWater && G.scene.underWater({ x, y })) return null;   // (not down in the water of a tunnel)
       y += 2;
     }
     if (y >= H) return null;
-    const pm = { x, y, d: null, on: 0, pushing: false, snd: null };
     if (G.domes.some(m => m.polys.some(poly => inPoly({ x, y: y - 10 }, poly)))) return null;   // (not inside a glass dome)
-    G.pumps.push(pm); attachPump(pm); G.sfx('pump');   // (the same short whirr as its button)
+    const pm = { x, y: Math.min(y0, y), top: Math.min(y0, y), vy: 0, d: null, on: 0, pushing: false, snd: null };   // it drops from where it was put
+    G.pumps.push(pm); if (pm.y >= y) attachPump(pm); G.sfx('pump');   // (the same short whirr as its button)
     return pm;
   }
   // glass that falls from high up (higher than the scene's glassBreak, e.g. the height of the tree's trunk) breaks
   // when it hits the ground: it is gone, in pieces, and the air comes back. (Falling into water slows it: it doesn't break.)
   let shards = [];
+  G.fell = (b) => b.plugin.fallTop === undefined ? 0 : b.position.y - b.plugin.fallTop;   // how far a drawing or magnet has fallen without stopping
   function glassFallStep() {
     const hb = G.scene.glassBreak;
+    if (hb) for (const b of G.drawn.map(d => d.body).concat(G.magnets.map(m => m.body))) {   // how far each drawing and magnet has fallen (G.fell)
+      const vy = b.velocity.y, y = b.position.y, P = b.plugin;
+      if (P.fallTop === undefined || b.isStatic || (Math.abs(vy) < 0.4 && Math.abs(b.velocity.x) < 0.4) || waterAt(b.position.x, b.bounds.max.y)) P.fallTop = y;   // (water stops the fall)
+      else P.fallTop = Math.min(P.fallTop, y);
+    }
     if (hb) for (const d of G.drawn.slice()) {
       if (!glassOnly(d) || !G.drawn.includes(d)) continue;
       const b = d.body, vy = b.velocity.y, y = b.position.y;
-      if (d.fallTop === undefined || b.isStatic || (Math.abs(vy) < 0.4 && Math.abs(b.velocity.x) < 0.4) || waterAt(b.position.x, b.bounds.max.y)) d.fallTop = y;   // (water stops the fall)
-      else d.fallTop = Math.min(d.fallTop, y);
-      if ((d.lastVy || 0) > 6 && vy < d.lastVy * 0.5 && y - d.fallTop > hb) { shatter(d); continue; }
+      if ((d.lastVy || 0) > 6 && vy < d.lastVy * 0.5 && y - b.plugin.fallTop > hb) { shatter(d); continue; }
       d.lastVy = vy;
     }
     for (const sh of shards) {
@@ -1144,16 +1175,18 @@ window.TOOL_SOUNDS = {
   }
   function pumpStep() {
     for (const pm of G.pumps) {
-      if (!solidAt(pm.x, pm.y + 1) && pm.y < H - 2) {              // nothing under it (put on the lake, or the ground dug away): it drops;
+      if (!solidAt(pm.x, pm.y + 1) && pm.y < H - 2) {              // nothing under it (put up high, on the lake, or the ground dug away): it falls;
         const inW = !!waterAt(pm.x, pm.y - 4);                    // in water it sinks slowly, bubbling (it is heavier than water)
-        pm.y = Math.min(H - 2, pm.y + (inW ? 1.3 : 4)); if (inW) pm.sinking = G.frame;
-      }
+        pm.vy = inW ? 1.3 : Math.min(pm.vy + GS * G.gravity.y * DT2, 24);
+        if (inW) { pm.sinking = G.frame; pm.top = pm.y; }         // (water stops the fall)
+        for (let k = 0; k < pm.vy && pm.y < H - 2 && !solidAt(pm.x, pm.y + 1); k++) pm.y++;
+      } else { pm.vy = 0; pm.top = pm.y; }                         // (standing: its fall starts again from here)
       pm.wet = pumpWet(pm);
       if (pm.wet && pm.d) detachPump(pm);                         // under water: the hose comes off, and it can't run
       if (pm.d && !G.drawn.includes(pm.d)) { pm.d = null; pm.end = null; }
-      if (!pm.d && G.frame % 15 === 0) attachPump(pm);
+      if (!pm.d && !pm.vy && G.frame % 15 === 0) attachPump(pm);
       if (pm.d) {
-        const end = nearestOn(pm.d, nozzleOf(pm));
+        const end = hoseEnd(pm);
         if (!end || dist(end, nozzleOf(pm)) > PUMP.hose) detachPump(pm);   // pulled too far: the hose comes off
         else pm.end = end;
       }
@@ -1167,6 +1200,12 @@ window.TOOL_SOUNDS = {
         pm.snd.set(sucking ? 1 - pm.d.air : 0);
       } else motorOff(pm);
     }
+    // the free hoses of running vacuum cleaners suck: leaves that reach the opening are gone
+    G.suction = G.pumps.filter(pm => !pm.d && !pm.wet && pm.on > 0.02).map(pm => ({ ...hoseTip(pm), on: pm.on }));
+    if (G.suction.length) G.lights = G.lights.filter(l => {
+      if (l.kind !== 'leaf' || !G.suction.some(q => dist(q, l) < SUCK.eat)) return true;
+      G.tone(1200 + Math.random() * 600, 0.05, 'triangle', 0.02, 0, 0.5); return false;   // fwip
+    });
   }
   // a cordless stick vacuum: floor head on the ground facing the glass, the wand, the clear dust bin, the motor,
   // the handle with its battery. Its hose goes from the floor head to the glass. Running, it shakes a little,
@@ -1174,7 +1213,7 @@ window.TOOL_SOUNDS = {
   function drawPumps() {
     const c = G.ctx;
     for (const pm of G.pumps) {
-      const s = pm.end && pm.end.x < pm.x ? -1 : 1, on = pm.on, sh = on > 0.05 ? (Math.sin(G.frame * 1.9) * 0.7 * on) : 0;
+      const s = sideOf(pm), on = pm.on, sh = on > 0.05 ? (Math.sin(G.frame * 1.9) * 0.7 * on) : 0;
       const x = pm.x + sh, y = pm.y, X = (dx) => x + s * dx;
       if (pm.end) {                                                 // the hose, sagging a little (but not into the ground)
         const a = { x: X(16), y: y - 8 }, b = pm.end, m = { x: (a.x + b.x) / 2, y: Math.min(y - 3, Math.max(a.y, b.y) + 22) }, pts = [];
@@ -1184,6 +1223,15 @@ window.TOOL_SOUNDS = {
       } else {                                                      // no glass near: the hose lies on the ground beside it
         D.line([{ x: X(16), y: y - 8 }, { x: X(28), y: y - 3 }, { x: X(42), y: y - 3 }], { color: '#5b5f66', width: 6, seed: 720, amp: 0.4 });
         D.circle(X(44), y - 4, 4, { fill: '#3b3b3b', stroke: null, seed: 721, grain: false });
+        if (on > 0.05 && !pm.wet) {                                 // sucking: little streaks of air rushing into the open end
+          c.save(); c.strokeStyle = 'rgba(70,80,100,' + (0.6 * on) + ')'; c.lineWidth = 2; c.lineCap = 'round';
+          for (let i = 0; i < 7; i++) {
+            const a = -Math.PI * (0.1 + 0.8 * ((i * 0.37) % 1)), ph = (G.frame * 0.06 + i / 7) % 1, r = 12 + 50 * (1 - ph);
+            const ca = Math.cos(a) * s, sa = Math.sin(a), tx = X(44), ty = y - 4;
+            c.beginPath(); c.moveTo(tx + ca * r, ty + sa * r); c.lineTo(tx + ca * (r - 9), ty + sa * (r - 9)); c.stroke();
+          }
+          c.restore();
+        }
       }
       D.rect(Math.min(X(-16), X(18)), y - 11, 34, 11, { fill: '#45484e', stroke: '#26282c', width: 2, seed: 722 });          // floor head
       D.seg(X(-12), y - 2, X(14), y - 2, { color: '#7b4fb5', width: 2, seed: 726, amp: 0.1 });
@@ -1899,7 +1947,7 @@ window.TOOL_SOUNDS = {
   function setupRecorder() {
     const b = document.createElement('button');
     b.setAttribute('aria-label', 'Record');
-    b.style.cssText = 'position:fixed;top:16px;right:96px;z-index:4;width:52px;height:52px;border-radius:50%;border:3px solid #3b2f2a;background:#fffaf0;cursor:pointer;display:grid;place-items:center;box-shadow:2px 3px 0 rgba(59,47,42,.35)';
+    b.style.cssText = 'position:fixed;bottom:16px;right:18px;z-index:4;width:52px;height:52px;border-radius:50%;border:3px solid #3b2f2a;background:#fffaf0;cursor:pointer;display:grid;place-items:center;box-shadow:2px 3px 0 rgba(59,47,42,.35)';
     const dot = document.createElement('span'); dot.style.cssText = 'width:22px;height:22px;border-radius:50%;background:#d6332a;display:block';
     b.appendChild(dot); document.body.appendChild(b);
     let mr = null, chunks = [];
@@ -1963,7 +2011,7 @@ window.TOOL_SOUNDS = {
     document.getElementById('endBtn').addEventListener('click', () => { unlockAudio(); if (scene.restartButton) { G.resetSave(); location.reload(); } else if (scene.goal || G.ended) location.reload(); else G.endSession(); });
     requestAnimationFrame(loop);
   };
-  G._test = { shards: () => shards, removeTool, makeRope, makeStick, makeMagnet, makeWind, makeDrawn, domePts, eraseAt, markProbed, step, render };
+  G._test = { shards: () => shards, makePump, removeTool, makeRope, makeStick, makeMagnet, makeWind, makeDrawn, domePts, eraseAt, markProbed, step, render };
 })();
 
 </script>
