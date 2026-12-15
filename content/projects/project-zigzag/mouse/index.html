@@ -2129,6 +2129,15 @@ window.SCENES = window.SCENES || {};
 
   const surface = (x) => x < LAKE.x ? GROUND : x < LAKE.x + LAKE.w ? BED : x < HILL.x ? GROUND : GROUND - HILL.h * Math.sin(Math.PI / 2 * Math.min(1, (x - HILL.x) / HILL.w)) ** 2;
   const inBank = (x, y) => y < BED && y > GROUND && ((x > LAKE.x && x < LAKE.x + (y - GROUND) * SLOPE) || (x < LAKE.x + LAKE.w && x > LAKE.x + LAKE.w - (y - GROUND) * SLOPE));
+  // the shore: stones along the lake's two banks, big at the water and smaller and smaller away from it, until they are sand.
+  // The shovel can't dig them, so the lake can only be reached from below, through its floor (there it is all sand).
+  // shoreAt: how far from the water a point is, 0 at the water to 1 where the sand begins (-1: not in the stones)
+  const SHORE = 46;
+  const shoreAt = (x, y) => {
+    if (y <= GROUND || y >= BED) return -1;
+    const k = (y - GROUND) * SLOPE, d = x < LAKE.x + LAKE.w / 2 ? LAKE.x + k - x : x - (LAKE.x + LAKE.w - k);
+    return d >= 0 && d < SHORE ? d / SHORE : -1;
+  };
   // the burrow: a passage behind the stone, a shaft down, and a room deep under the ground
   const BURROW = [[1480, 730, 1540, 760], [1520, 760, 1550, 810], [1480, 810, 1600, 880]];
   const ROOM = { x: 1540, y: 872 };                 // the bottom of the burrow's room
@@ -2179,10 +2188,11 @@ window.SCENES = window.SCENES || {};
       this.grid = new Uint8Array(COLS * ROWS); this.burrowAt = new Uint8Array(COLS * ROWS);
       for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
         const x = GX + c * CS + CS / 2, y = GY + r * CS + CS / 2;
-        this.grid[r * COLS + c] = inBank(x, y) ? BANK : y <= surface(x) ? AIR : inBox(x, y, CAT_BED) ? ROCK : SOIL;
+        this.grid[r * COLS + c] = inBank(x, y) ? BANK : y <= surface(x) ? AIR : inBox(x, y, CAT_BED) || shoreAt(x, y) >= 0 ? ROCK : SOIL;
       }
       this.rowBodies = []; for (let r = 0; r < ROWS; r++) this.buildRow(G, r);
       this.region = []; this.dist = new Int16Array(COLS * ROWS).fill(-1); this.toRoom = new Int16Array(COLS * ROWS).fill(-1); this.wet = new Uint8Array(COLS * ROWS); this.fill = new Float32Array(COLS * ROWS);
+      this.shore = G.layer(540, GROUND, 630, BED - GROUND + 10, () => drawShore(G));
       this.vol = 0; this.flow = 0; this.regionDirty = false; this.mouths = []; this.target = 0; this.tunnelEq = 0; this.tunnelCells = []; this.roomCells = [];
       this.mouse = { x: HOME, target: HOME, face: -1, step: 0, inside: 0, mode: 'home' };
       this.cat = { awake: 0, woke: 0 };
@@ -2224,7 +2234,9 @@ window.SCENES = window.SCENES || {};
     },
     restore(G, st) {
       G.day = 1; G.intro = false; this.intro = null;   // no night and no opening again
-      for (let i = 0; i < this.grid.length && i < st.grid.length; i++) this.grid[i] = +st.grid[i];
+      const stony = (i) => i >= 0 && shoreAt(GX + (i % COLS) * CS + CS / 2, GY + Math.floor(i / COLS) * CS + CS / 2) >= 0;
+      for (let i = 0; i < this.grid.length && i < st.grid.length; i++) if (!stony(i)) this.grid[i] = +st.grid[i];   // (older games could dig where the shore's stones are now)
+      if (st.key && stony(this.cellAt(st.key.x, st.key.y))) st.key.y = GROUND - 12;
       (st.burrow || []).forEach(i => { this.burrowAt[i] = 1; });
       for (let r = 0; r < ROWS; r++) this.buildRow(G, r);
       this.regionDirty = true; this.vol = st.vol || 0;
@@ -2806,6 +2818,7 @@ window.SCENES = window.SCENES || {};
       D.line(right.map(p => ({ x: p.x, y: p.y - 8 })), { color: '#3f8a3a', width: 3, seed: 34, amp: 0.5 });
       [[160, 840, 9], [420, 880, 7], [800, 885, 8], [1230, 850, 10], [1400, 880, 7], [1580, 875, 8]].forEach(([x, y, r], i) => D.ellipse(x, y, r * 1.4, r, { fill: '#9a7a52', stroke: '#7d6040', width: 2, seed: 36 + i }));   // little stones in the earth
       this.drawEarth(G);
+      this.shore.draw();
       const m = this.mouse;
       if (m.tun) drawTunnelMouse(G, m.tun, m.step, this.ending && this.ending.got && !this.ending.out, this.underWater(m.tun), this.mood());
       const wy = this.water.y;
@@ -2974,6 +2987,22 @@ window.SCENES = window.SCENES || {};
     ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.beginPath(); ctx.ellipse(-r * 0.35, -r * 0.4, r * 0.18, r * 0.28, -0.5, 0, 7); ctx.fill();
     ctx.restore();
   }
+  // the stones of the shore: each as big as its distance from the water says, laid close together, the big ones first
+  function drawShore(G) {
+    const rr = G.rng(4711), put = [], size = (t) => 1.6 + 8.4 * (1 - t) ** 1.4;
+    for (let n = 0; n < 9000; n++) {
+      const left = rr() < 0.5, y = GROUND + 8 + rr() * (BED - GROUND - 8), d = rr() * SHORE, k = (y - GROUND) * SLOPE;
+      put.push({ x: left ? LAKE.x + k - d : LAKE.x + LAKE.w - k + d, y, d, r: size(d / SHORE) * (0.85 + rr() * 0.3), c: Math.floor(rr() * 4), a: rr() * 0.8 - 0.4 });
+    }
+    const laid = [];
+    put.sort((p, q) => q.r - p.r).forEach(p => {
+      if (p.d < p.r * 0.9 || p.y + p.r > BED + 1 || laid.some(q => Math.hypot(p.x - q.x, p.y - q.y) < (p.r + q.r) * 0.94)) return;
+      laid.push(p);
+      const [fill, stroke] = [['#a9a59b', '#6b675e'], ['#b9ab94', '#7b6c55'], ['#989388', '#5f5b53'], ['#c2b49b', '#85765d']][p.c];
+      withTurn(G, p, () => G.D.ellipse(0, 0, p.r * 1.06, p.r * 0.9, { fill, stroke: p.r > 2.2 ? stroke : null, width: Math.min(2, p.r * 0.28), seed: 4000 + laid.length, amp: 0.3, grain: p.r > 4 }));
+    });
+  }
+  function withTurn(G, p, fn) { const ctx = G.ctx; ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.a); fn(); ctx.restore(); }
   function drawBalloon(G, it) { balloonAt(G, it.body.position.x, it.body.position.y, it.r, it.body.angle, true, true); }
   function drawKeyAt(G, x, y, angle, s) {
     const D = G.D, ctx = G.ctx;
