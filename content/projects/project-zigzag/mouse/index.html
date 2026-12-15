@@ -1443,7 +1443,7 @@ window.TOOL_SOUNDS = Object.assign(window.TOOL_SOUNDS || {}, {
   }
   G.toolIcon = (t) => ICONS[t] || '';   // e.g. for the book: which tools helped
 
-  // the little book at the end: pages = [{ p: [picture urls], t: [tools] }]; opt = { mark(i): the page's label, file: name of the saved picture, ratio: h/w of the pictures }
+  // the little book at the end: pages = [{ p: [picture urls], w: the picture of the whole way (wider; may be missing), t: [tools] }]; opt = { mark(i): the page's label, file: name of the saved picture, ratio: h/w of the pictures }
   G.showBook = (mems, opt) => {
     if (document.getElementById('book')) return;
     const st = document.createElement('style');
@@ -1472,9 +1472,10 @@ window.TOOL_SOUNDS = Object.assign(window.TOOL_SOUNDS || {}, {
     mems.forEach((m, i) => {
       const f = document.createElement('figure'); f.style.animationDelay = (0.4 + i * 0.7) + 's';
       const strip = document.createElement('div'); strip.className = 'strip';
-      m.p.forEach((u, j) => {
+      [...m.p, ...(m.w ? [m.w] : [])].forEach((u, j) => {
         if (j) { const ar = document.createElement('span'); ar.className = 'arrow'; ar.textContent = '→'; strip.appendChild(ar); }
         const img = document.createElement('img'); img.src = u; img.alt = ''; strip.appendChild(img);
+        if (j === m.p.length) img.style.flexGrow = opt.ratio * W / H;      // the whole world: as high as the others, so wider
       });
       const cap = document.createElement('figcaption'), n = document.createElement('span'), used = document.createElement('span');
       n.textContent = opt.mark(i); used.className = 'used';
@@ -1493,22 +1494,25 @@ window.TOOL_SOUNDS = Object.assign(window.TOOL_SOUNDS || {}, {
   // the whole book as one picture: one row per apple (its way, then the basket) with what happened written under it
   function saveBook(mems, opt) {
     const img = (u) => { const i = new Image(); i.src = u; return i; };
-    const rows = mems.map(m => m.p.map(img));
+    const rows = mems.map(m => [...m.p, ...(m.w ? [m.w] : [])].map(img));
     const icons = mems.map(m => m.t.map(k => img('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(ICONS[k].replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" ')))));
     const all = [].concat(...rows, ...icons);
     Promise.all(all.map(i => (i.complete ? Promise.resolve() : new Promise(ok => { i.onload = ok; i.onerror = ok; })))).then(() => {
-      const pw = 340, ph = Math.round(pw * opt.ratio), gap = 36, cols = Math.max(...rows.map(r => r.length)), rh = ph + 100;
-      const c = document.createElement('canvas'); c.width = cols * (pw + gap) + gap + 40; c.height = rows.length * (rh + gap) + gap;
+      const pw = 340, ph = Math.round(pw * opt.ratio), gap = 36, rh = ph + 100;
+      const wide = (r, j) => (j === mems[r].p.length ? Math.round(ph * W / H) : pw);      // the picture of the whole way is wider
+      const c = document.createElement('canvas'); c.width = Math.max(...rows.map((imgs, r) => imgs.reduce((s, _, j) => s + wide(r, j) + gap, 0))) + gap + 40; c.height = rows.length * (rh + gap) + gap;
       const g = c.getContext('2d');
       g.fillStyle = '#fffaf0'; g.fillRect(0, 0, c.width, c.height);
       g.strokeStyle = '#3b2f2a'; g.lineWidth = 8; g.strokeRect(4, 4, c.width - 8, c.height - 8);
       rows.forEach((imgs, r) => {
         const y0 = gap + r * (rh + gap), x0 = gap + 10;
         g.fillStyle = '#fff'; g.lineWidth = 4; g.fillRect(x0 - 12, y0 - 12, c.width - 2 * x0 + 24, rh); g.strokeRect(x0 - 12, y0 - 12, c.width - 2 * x0 + 24, rh);
+        let x = x0;
         imgs.forEach((im, j) => {
-          const x = x0 + j * (pw + gap);
-          g.drawImage(im, x, y0, pw, ph); g.lineWidth = 2.5; g.strokeRect(x, y0, pw, ph);
+          const w = wide(r, j);
+          g.drawImage(im, x, y0, w, ph); g.lineWidth = 2.5; g.strokeRect(x, y0, w, ph);
           if (j) { g.fillStyle = '#3b2f2a'; g.font = '28px sans-serif'; g.textAlign = 'center'; g.fillText('→', x - gap / 2, y0 + ph / 2 + 10); }
+          x += w + gap;
         });
         g.fillStyle = '#3b2f2a'; g.textAlign = 'left'; g.font = '34px sans-serif';
         g.fillText(opt.mark(r), x0, y0 + ph + 56);
@@ -1595,6 +1599,29 @@ window.TOOL_SOUNDS = Object.assign(window.TOOL_SOUNDS || {}, {
     const k = dpr * scale;
     c.getContext('2d').drawImage(canvas, dpr * offX + k * view.x, dpr * offY + k * view.y, k * view.w, k * view.h, 0, 0, c.width, c.height);
     return c;
+  };
+  // the way a thing has gone, for the book: a list of points, a new one whenever it has moved a little
+  // (null: a gap, e.g. it left the world and came back somewhere else)
+  G.addWay = (way, p) => {
+    const l = way[way.length - 1];
+    if (l && Math.hypot(p.x - l.x, p.y - l.y) < 7) return;
+    way.push({ x: Math.round(p.x), y: Math.round(p.y) });
+    if (way.length > 2000) { const keep = way.filter((q, i) => !q || i % 2 === 0 || i === way.length - 1); way.length = 0; way.push(...keep); }
+  };
+  // the book's last picture: the whole world as it was (shot: a small picture of it, from wayShot), a little blurred
+  // and faded, and the way the thing went as a line over it
+  G.wayShot = () => G.snapshot({ x: 0, y: 0, w: W, h: H, px: 400 });       // (small: drawn larger again, it comes out blurred, in every browser)
+  G.wayPicture = (shot, way) => {
+    const c = document.createElement('canvas'); c.width = 800; c.height = Math.round(800 * H / W);
+    const g = c.getContext('2d');
+    g.fillStyle = '#fffaf0'; g.fillRect(0, 0, c.width, c.height);
+    g.globalAlpha = 0.5; g.imageSmoothingQuality = 'high'; g.drawImage(shot, 0, 0, c.width, c.height); g.globalAlpha = 1;
+    g.scale(c.width / W, c.width / W); g.lineJoin = g.lineCap = 'round';
+    g.beginPath();
+    way.forEach((p, i) => { if (p) { if (i && way[i - 1]) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y); } });
+    g.strokeStyle = '#fffaf0'; g.lineWidth = 19; g.stroke();
+    g.strokeStyle = '#d6332a'; g.lineWidth = 10; g.stroke();
+    return c.toDataURL('image/jpeg', 0.8);
   };
   function drawFireflyLight() {                 // drawn behind objects so the thing stays visible inside the light
     const F = G.firefly; if (!F) return;
@@ -2164,7 +2191,7 @@ window.SCENES = window.SCENES || {};
       this.balloon = null; this.key = null; this.burst = null; this.ending = null; this.door = 0; this.lamp = 0;
       this.stone = 0;                               // 0: not there; 1: closing the burrow
       this.marsh = PILE.n; this.music = null; this.musicVol = 0;
-      this.way = { clock: 0, used: [], keys: [], trail: [], wants: [] };   // for the book: what happened, and pictures of it
+      this.way = { clock: 0, used: [], keys: [], trail: [], wants: [], path: [] };   // for the book: what happened, and pictures of it
       // the pile of marshmallows on its plate (a thing of its own: a glass dome can go over it)
       const pb = Bodies.rectangle(PLATE, GROUND - PILE.h / 2 - 1, PILE.w, PILE.h, { density: 0.0015, friction: 0.5, restitution: 0.02, frictionAir: 0.02 });   // (a china plate: heavier than wood; a vacuum cleaner right beside it can just slide it)
       pb.plugin.grow = 1.2;                         // (a dome drawn over it leaves room for the marshmallows to swell)
@@ -2192,7 +2219,7 @@ window.SCENES = window.SCENES || {};
         balloon: bal && { ...pose(bal.body), r: R(bal.r) }, key: key && pose(key.body), gram: pose(this.gram.body),
         pile: { ...pose(this.pile.body), s: R(this.pile.s), base: this.pile.base, wrinkled: !!this.pile.wrinkled },
         leaves: G.lightsOf('leaf').map(l => ({ x: R(l.x), y: R(l.y), a: R(l.angle), st: l.state === 'ride' ? 'air' : l.state, c: l.color })),
-        tools: G.saveTools(), way: { clock: this.way.clock, used: this.way.used, popTools: this.way.popTools, popAt: this.way.popAt, keys: this.way.keys, trail: this.way.trail },
+        tools: G.saveTools(), way: { clock: this.way.clock, used: this.way.used, popTools: this.way.popTools, popAt: this.way.popAt, keys: this.way.keys, trail: this.way.trail, path: this.way.path },
       };
     },
     restore(G, st) {
@@ -2588,7 +2615,7 @@ window.SCENES = window.SCENES || {};
         const w = BOOK_VIEW.w, h = BOOK_VIEW.h;
         return { f: W.clock, u: G.snapshot({ x: Math.max(0, Math.min(1600 - w, q.x - w / 2)), y: Math.max(0, Math.min(900 - h, q.y - h / 2)), w, h, px: BOOK_VIEW.px }).toDataURL('image/jpeg', 0.75) };
       };
-      W.wants = W.wants.filter(wt => { if (W.clock < wt.f) return true; W.keys.push(Object.assign(shot(wt.at()), { k: wt.k })); return false; });
+      W.wants = W.wants.filter(wt => { if (W.clock < wt.f) return true; W.keys.push(Object.assign(shot(wt.at()), { k: wt.k })); if (wt.k === 'got') W.scene = G.wayShot(); return false; });
       const th = this.balloon && !this.balloon.dead ? this.balloon : this.key && !this.key.dead ? this.key : null;
       if (th && !this.ending && W.clock % 20 === 0 && th.body.speed > 0.4) {
         W.trail.push(shot(th.body.position));
@@ -2627,6 +2654,10 @@ window.SCENES = window.SCENES || {};
 
     update(G) {
       this.way.clock++; this.watchTools(G);
+      if (!this.intro && !this.ending) {              // the way of the balloon, then of the key, from where the child's turn began (the book's last picture)
+        const th = this.balloon && !this.balloon.dead ? this.balloon : this.key && !this.key.dead ? this.key : null;
+        if (th) G.addWay(this.way.path, th.body.position);
+      }
       this.balloonStep(G); this.pumpFall(G); this.leafStep(G);
       this.mouseStep(G);
       this.waterStep(G);
@@ -2739,7 +2770,7 @@ window.SCENES = window.SCENES || {};
       if (s === 120) { this.lamp = 1; G.tone(660, 0.4, 'sine', 0.05); G.tone(880, 0.5, 'sine', 0.04, 0.12); }
       if (s > 150) G.day = Math.max(0, G.day - 1 / 540);         // night again
       if (s === 130) G.fireflyShow([{ x: DOOR.x, y: GROUND - 40, r: 140, perch: { x: DOOR.x + 30, y: GROUND - 84 }, hold: Infinity }]);   // the firefly comes to the open door
-      if (s === 690) G.showBook([{ p: pickWay(this.way), t: BOOK_TOOLS.filter(k => this.way.used.includes(k)) }], { mark: () => '', file: 'the-mouses-key-book.png', ratio: BOOK_VIEW.h / BOOK_VIEW.w });
+      if (s === 690) G.showBook([{ p: pickWay(this.way), w: G.wayPicture(this.way.scene || G.wayShot(), this.way.path), t: BOOK_TOOLS.filter(k => this.way.used.includes(k)) }], { mark: () => '', file: 'the-mouses-key-book.png', ratio: BOOK_VIEW.h / BOOK_VIEW.w });
     },
     // the mouse's face: happy at first; a bit worried from the moment its balloon is blown away until it has
     // its key again; frightened while it runs from the cat

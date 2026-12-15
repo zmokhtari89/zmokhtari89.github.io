@@ -1436,7 +1436,7 @@ window.TOOL_SOUNDS = {
   }
   G.toolIcon = (t) => ICONS[t] || '';   // e.g. for the book: which tools helped
 
-  // the little book at the end: pages = [{ p: [picture urls], t: [tools] }]; opt = { mark(i): the page's label, file: name of the saved picture, ratio: h/w of the pictures }
+  // the little book at the end: pages = [{ p: [picture urls], w: the picture of the whole way (wider; may be missing), t: [tools] }]; opt = { mark(i): the page's label, file: name of the saved picture, ratio: h/w of the pictures }
   G.showBook = (mems, opt) => {
     if (document.getElementById('book')) return;
     const st = document.createElement('style');
@@ -1465,9 +1465,10 @@ window.TOOL_SOUNDS = {
     mems.forEach((m, i) => {
       const f = document.createElement('figure'); f.style.animationDelay = (0.4 + i * 0.7) + 's';
       const strip = document.createElement('div'); strip.className = 'strip';
-      m.p.forEach((u, j) => {
+      [...m.p, ...(m.w ? [m.w] : [])].forEach((u, j) => {
         if (j) { const ar = document.createElement('span'); ar.className = 'arrow'; ar.textContent = '→'; strip.appendChild(ar); }
         const img = document.createElement('img'); img.src = u; img.alt = ''; strip.appendChild(img);
+        if (j === m.p.length) img.style.flexGrow = opt.ratio * W / H;      // the whole world: as high as the others, so wider
       });
       const cap = document.createElement('figcaption'), n = document.createElement('span'), used = document.createElement('span');
       n.textContent = opt.mark(i); used.className = 'used';
@@ -1486,22 +1487,25 @@ window.TOOL_SOUNDS = {
   // the whole book as one picture: one row per apple (its way, then the basket) with what happened written under it
   function saveBook(mems, opt) {
     const img = (u) => { const i = new Image(); i.src = u; return i; };
-    const rows = mems.map(m => m.p.map(img));
+    const rows = mems.map(m => [...m.p, ...(m.w ? [m.w] : [])].map(img));
     const icons = mems.map(m => m.t.map(k => img('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(ICONS[k].replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" ')))));
     const all = [].concat(...rows, ...icons);
     Promise.all(all.map(i => (i.complete ? Promise.resolve() : new Promise(ok => { i.onload = ok; i.onerror = ok; })))).then(() => {
-      const pw = 340, ph = Math.round(pw * opt.ratio), gap = 36, cols = Math.max(...rows.map(r => r.length)), rh = ph + 100;
-      const c = document.createElement('canvas'); c.width = cols * (pw + gap) + gap + 40; c.height = rows.length * (rh + gap) + gap;
+      const pw = 340, ph = Math.round(pw * opt.ratio), gap = 36, rh = ph + 100;
+      const wide = (r, j) => (j === mems[r].p.length ? Math.round(ph * W / H) : pw);      // the picture of the whole way is wider
+      const c = document.createElement('canvas'); c.width = Math.max(...rows.map((imgs, r) => imgs.reduce((s, _, j) => s + wide(r, j) + gap, 0))) + gap + 40; c.height = rows.length * (rh + gap) + gap;
       const g = c.getContext('2d');
       g.fillStyle = '#fffaf0'; g.fillRect(0, 0, c.width, c.height);
       g.strokeStyle = '#3b2f2a'; g.lineWidth = 8; g.strokeRect(4, 4, c.width - 8, c.height - 8);
       rows.forEach((imgs, r) => {
         const y0 = gap + r * (rh + gap), x0 = gap + 10;
         g.fillStyle = '#fff'; g.lineWidth = 4; g.fillRect(x0 - 12, y0 - 12, c.width - 2 * x0 + 24, rh); g.strokeRect(x0 - 12, y0 - 12, c.width - 2 * x0 + 24, rh);
+        let x = x0;
         imgs.forEach((im, j) => {
-          const x = x0 + j * (pw + gap);
-          g.drawImage(im, x, y0, pw, ph); g.lineWidth = 2.5; g.strokeRect(x, y0, pw, ph);
+          const w = wide(r, j);
+          g.drawImage(im, x, y0, w, ph); g.lineWidth = 2.5; g.strokeRect(x, y0, w, ph);
           if (j) { g.fillStyle = '#3b2f2a'; g.font = '28px sans-serif'; g.textAlign = 'center'; g.fillText('→', x - gap / 2, y0 + ph / 2 + 10); }
+          x += w + gap;
         });
         g.fillStyle = '#3b2f2a'; g.textAlign = 'left'; g.font = '34px sans-serif';
         g.fillText(opt.mark(r), x0, y0 + ph + 56);
@@ -1588,6 +1592,29 @@ window.TOOL_SOUNDS = {
     const k = dpr * scale;
     c.getContext('2d').drawImage(canvas, dpr * offX + k * view.x, dpr * offY + k * view.y, k * view.w, k * view.h, 0, 0, c.width, c.height);
     return c;
+  };
+  // the way a thing has gone, for the book: a list of points, a new one whenever it has moved a little
+  // (null: a gap, e.g. it left the world and came back somewhere else)
+  G.addWay = (way, p) => {
+    const l = way[way.length - 1];
+    if (l && Math.hypot(p.x - l.x, p.y - l.y) < 7) return;
+    way.push({ x: Math.round(p.x), y: Math.round(p.y) });
+    if (way.length > 2000) { const keep = way.filter((q, i) => !q || i % 2 === 0 || i === way.length - 1); way.length = 0; way.push(...keep); }
+  };
+  // the book's last picture: the whole world as it was (shot: a small picture of it, from wayShot), a little blurred
+  // and faded, and the way the thing went as a line over it
+  G.wayShot = () => G.snapshot({ x: 0, y: 0, w: W, h: H, px: 400 });       // (small: drawn larger again, it comes out blurred, in every browser)
+  G.wayPicture = (shot, way) => {
+    const c = document.createElement('canvas'); c.width = 800; c.height = Math.round(800 * H / W);
+    const g = c.getContext('2d');
+    g.fillStyle = '#fffaf0'; g.fillRect(0, 0, c.width, c.height);
+    g.globalAlpha = 0.5; g.imageSmoothingQuality = 'high'; g.drawImage(shot, 0, 0, c.width, c.height); g.globalAlpha = 1;
+    g.scale(c.width / W, c.width / W); g.lineJoin = g.lineCap = 'round';
+    g.beginPath();
+    way.forEach((p, i) => { if (p) { if (i && way[i - 1]) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y); } });
+    g.strokeStyle = '#fffaf0'; g.lineWidth = 19; g.stroke();
+    g.strokeStyle = '#d6332a'; g.lineWidth = 10; g.stroke();
+    return c.toDataURL('image/jpeg', 0.8);
   };
   function drawFireflyLight() {                 // drawn behind objects so the thing stays visible inside the light
     const F = G.firefly; if (!F) return;
@@ -2157,7 +2184,7 @@ window.SCENES = window.SCENES || {};
         // the apples exactly where they are and how they move (on the tree, on the ground, in the water, in the air)
         apples: G.dyn.filter(a => !a.dead && a.kind === 'apple').map(a => {
           const b = a.body;
-          return { x: R(b.position.x), y: R(b.position.y), a: R(b.angle), vx: R(b.velocity.x), vy: R(b.velocity.y), w: R(b.angularVelocity), onTree: a.onTree, home: a.home };
+          return { x: R(b.position.x), y: R(b.position.y), a: R(b.angle), vx: R(b.velocity.x), vy: R(b.velocity.y), w: R(b.angularVelocity), onTree: a.onTree, home: a.home, way: a.onTree ? undefined : a.way };
         }),
         tools: G.saveTools(),                   // drawings, magnets, ropes, gusts
         crown: this.crown.map(l => l.seed),     // the leaves still on the tree
@@ -2172,7 +2199,7 @@ window.SCENES = window.SCENES || {};
       G.dyn = G.dyn.filter(a => !a.dead);
       this.apples = (st.apples || []).map(a => {
         const it = a.onTree && a.home ? this.growApple(G, a.home.x, a.home.y, 1) : this.looseApple(G, a.x, a.y);
-        if (!a.onTree) { const b = it.body; Body.setAngle(b, a.a || 0); Body.setVelocity(b, { x: a.vx || 0, y: a.vy || 0 }); Body.setAngularVelocity(b, a.w || 0); }
+        if (!a.onTree) { const b = it.body; Body.setAngle(b, a.a || 0); Body.setVelocity(b, { x: a.vx || 0, y: a.vy || 0 }); Body.setAngularVelocity(b, a.w || 0); it.way = a.way || []; }
         return it;
       });
       if (st.crown) { const keep = new Set(st.crown); this.crown = this.crown.filter(l => keep.has(l.seed)); this.crownLayer.invalidate(); }
@@ -2203,6 +2230,7 @@ window.SCENES = window.SCENES || {};
     dropApple(it) {
       if (!it.onTree) return false;
       tag(it, 'fell'); it.want = 'first';                // the first picture: just after it drops
+      it.way = [{ x: it.home.x, y: it.home.y }];         // its way, from the tree to the basket (the book's last picture)
       it.onTree = false; Body.setStatic(it.body, false); it.body.isSensor = false;
       return true;
     },
@@ -2258,9 +2286,10 @@ window.SCENES = window.SCENES || {};
           if (over && !a.over) a.want = 'arrive';
           a.over = over;
           if (a.still >= 40) {
-            // the book's page for this apple: four pictures of its way, and the tools that helped it
-            this.memories.push({ p: pickWay(G, a).map(s => s.c.toDataURL('image/jpeg', 0.75)), t: TOOLS.filter(k => (a.used || []).includes(k) || (a.tags || []).includes(k)) });
-            a.trail = a.keys = a.first = a.arrive = null; G.letGo(a.body);
+            // the book's page for this apple: four pictures of its way, the whole way as a line, and the tools that helped it
+            const way = a.way || []; way.push({ x: Math.round(p.x), y: Math.round(p.y) });
+            this.memories.push({ p: pickWay(G, a).map(s => s.c.toDataURL('image/jpeg', 0.75)), w: G.wayPicture(a.scene || G.wayShot(), way), t: TOOLS.filter(k => (a.used || []).includes(k) || (a.tags || []).includes(k)) });
+            a.trail = a.keys = a.first = a.arrive = a.scene = a.way = null; G.letGo(a.body);
             a.dead = true; a.eaten = true; Matter.Composite.remove(G.engine.world, a.body);
             this.eat = { t: 0, from: { x: p.x, y: p.y } };
             G.sfx('chime');
@@ -2355,11 +2384,14 @@ window.SCENES = window.SCENES || {};
       // an apple that left the world (and wasn't eaten) comes back from the sky
       for (const a of this.apples) if (a.dead && !a.eaten) {
         const p = a.body.position;
-        this.apples.push(this.looseApple(G, Math.max(40, Math.min(1560, p.x)), -30));
+        const back = this.looseApple(G, Math.max(40, Math.min(1560, p.x)), -30);
+        back.way = [...(a.way || []), null];                      // (its way goes on from there)
+        this.apples.push(back);
         a.eaten = true;                                          // (only so it isn't brought back twice)
       }
       for (const a of this.apples) if (!a.dead && (a.body.position.y > 1000 || a.body.position.x < -40 || a.body.position.x > 1640)) { a.dead = true; Matter.Composite.remove(G.engine.world, a.body); }
       this.apples = this.apples.filter(a => !a.dead || !a.eaten);
+      for (const a of this.apples) if (!a.dead && !a.onTree) G.addWay(a.way = a.way || [], a.body.position);
       this.story(G);
       for (const a of this.apples) if (!a.dead && !a.onTree && G.frame % 10 === 0) {
         const p = a.body.position, w = G.windAt(p), wa = this.water;
@@ -2401,7 +2433,7 @@ window.SCENES = window.SCENES || {};
         if (a.dead || a.onTree) continue;
         const shot = () => { const p = a.body.position, w = BOOK_VIEW.w, h = BOOK_VIEW.h; return { f: G.frame, c: G.snapshot({ x: Math.max(0, Math.min(1600 - w, p.x - w / 2)), y: Math.max(0, Math.min(900 - h, p.y - h / 2)), w, h, px: 300 }) }; };
         if (a.want === 'first') a.first = shot();
-        else if (a.want === 'arrive') a.arrive = shot();
+        else if (a.want === 'arrive') { a.arrive = shot(); a.scene = G.wayShot(); }   // (and the whole scene, for the last picture)
         else if (a.want === 'key') { a.keys = a.keys || []; if (a.keys.length < 2) a.keys.push(shot()); }   // the first two tools it meets
         a.want = null;
         if (G.frame % 20 === 0 && a.body.speed > 0.4) {
@@ -2631,7 +2663,7 @@ window.SCENES = window.SCENES || {};
     return all.length ? all : [{ f: 0, c: G.snapshot(BOOK_VIEW) }];
   }
   // older saves kept one picture per apple
-  const pageOf = (m) => (typeof m === 'string' ? { p: [m], t: [] } : { p: m.p, t: m.t || [] });
+  const pageOf = (m) => (typeof m === 'string' ? { p: [m], t: [] } : { p: m.p, w: m.w, t: m.t || [] });
 
   function showBook(G, mems) {
     G.showBook(mems.map(pageOf), { mark: (i) => '🍎'.repeat(i + 1), file: 'apple-for-the-hedgehog-book.png', ratio: BOOK_VIEW.h / BOOK_VIEW.w });
