@@ -1,5 +1,5 @@
 +++
-title = "Cycle-Length Forecasting"
+title = "Menstrual Cycle Length Forecasting"
 description = "Forecasting a woman's next menstrual cycle from her earlier ones."
 date = 2026-12-22
 weight = 9
